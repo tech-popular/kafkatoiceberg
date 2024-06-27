@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xml>
+<!-- monitorInterval:定时扫描日志配置的变更，单位为秒 -->
+<Configuration status="warn" monitorInterval="60" strict="true" >
+	<Properties>
+		<!-- tomcat部署，将第8行删除 -->
+		<Property name="LOG_HOME">/app/iceberg/logs</Property>
+		<Property name="PROJECT_NAME">batch-iceberg</Property>
+		<Property name="COMMON_LEVEL">info</Property>
+		<Property name="LEVEL_ERROR">error</Property>
+		<Property name="LOG_PATTERN">%d{HH:mm:ss,SSS} [%level]-[Thread:%t]-[%logger{2}] - %msg%n</Property>
+	</Properties>
+	<Appenders>
+		<!-- 输出到控制台 -->
+		<Console name="Console" target="SYSTEM_OUT">
+			<!-- 需要记录的级别 -->
+			<!-- <ThresholdFilter level="debug" onMatch="ACCEPT" onMismatch="DENY" /> -->
+			<PatternLayout pattern="${LOG_PATTERN}" />
+		</Console>
+	</Appenders>
+	<Loggers>
+		<!-- 全局配置 -->
+		<Root level="${COMMON_LEVEL}">
+			<AppenderRef ref="Console" />
+			<!--<AppenderRef ref="infoAppender" />
+			<AppenderRef ref="debugAppender" />
+			<AppenderRef ref="warnAppender" />
+			<AppenderRef ref="errorAppender" />-->
+		</Root>
+		<logger name="org.apache.kafka.clients.consumer.KafkaConsumer" level="WARN"></logger>
+		<logger name="org.apache.kafka.clients.consumer.internals.SubscriptionState" level="WARN"></logger>
+	</Loggers>
+</Configuration>

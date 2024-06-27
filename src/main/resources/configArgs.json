@@ -1,0 +1,11 @@
+{
+	"kafka.bootstrap.servers":"data31.bigdata.9f.cn:9092,data32.bigdata.9f.cn:9092, data33.bigdata.9f.cn:9092,data34.bigdata.9f.cn:9092,data35.bigdata.9f.cn:9092",
+	"kafka.schema.registry.urls":"http://data31.bigdata.9f.cn:8081,http://data32.bigdata.9f.cn:8081,http://data33.bigdata.9f.cn:8081,http://data34.bigdata.9f.cn:8081,http://data35.bigdata.9f.cn:8081",
+	"kafka.topic":"db12001.cf_db_channel.test_20230516",
+	"kafka.time.end":"2024-04-02T18:30:00.000",
+	"kafka.time.interval.hours":48,
+	"target.database":"ods",
+	"target.table.name":"syc_db12001_cf_db_channel_test_20230516",
+	"target.table.fields":{"p_day_id":"20230516","__src_table":"test_20230516"},
+	"target.table.tags":{"tag_n_20230516":144}
+}

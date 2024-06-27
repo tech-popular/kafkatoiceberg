@@ -1,0 +1,266 @@
+package org.datacenter.init;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.confluent.kafka.schemaregistry.client.CachedSchemaRegistryClient;
+import io.confluent.kafka.schemaregistry.client.SchemaMetadata;
+import io.confluent.kafka.schemaregistry.client.SchemaRegistryClient;
+import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
+import org.apache.spark.sql.Dataset;
+import org.apache.spark.sql.Row;
+import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.expressions.Window;
+import org.apache.spark.sql.expressions.WindowSpec;
+import org.datacenter.ArgsModel;
+import org.datacenter.EncoderUtil;
+import org.datacenter.function.DecoderAvroFunction;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+import static org.apache.spark.sql.functions.*;
+
+public class InitMain {
+
+    private static final Logger log = LoggerFactory.getLogger(InitMain.class);
+
+    public static void main(String[] args) throws RestClientException, IOException {
+
+        // 初始化SparkSession，注意在.yarn()之后设置Hive支持
+        SparkSession sparkSession =
+                SparkSession.builder()
+                        .appName("init iceberg table")
+//                                                .master("local[*]")
+                        .master("yarn")
+                        .config(
+                                "spark.sql.extensions",
+                                "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
+                        .config(
+                                "spark.sql.catalog.iceberg",
+                                "org.apache.iceberg.spark.SparkCatalog")
+                        .config("spark.sql.catalog.iceberg.type", "hive")
+                        .config(
+                                "spark.sql.catalog.iceberg.uri",
+                                "thrift://data26.bigdata.9f.cn:9083,thrift://data27.bigdata.9f.cn:9083,thrift://data28.bigdata.9f.cn:9083,thrift://data29.bigdata.9f.cn:9083,thrift://data30.bigdata.9f.cn:9083")
+                        .enableHiveSupport()
+                        .getOrCreate();
+
+        //        sparkSession.sql("show catalogs;").show();
+        //        sparkSession.sql("show databases;").show();
+        //        sparkSession.sql("use jfu_ods;");
+        //        sparkSession.sql("show tables;").show();
+        //        sparkSession.sql("select count(*) from iceberg.jfu_ods.wk_wk_customer;").show();
+        //        sparkSession.sql("select * from iceberg.jfu_ods.wk_wk_customer limit 10;").show();
+
+        List<String> strings = sparkSession.read().textFile(args[0]).collectAsList();
+        StringBuilder jsonBuild = new StringBuilder();
+        for (String string : strings) {
+            jsonBuild.append(string);
+        }
+        String json = jsonBuild.toString();
+        System.out.println("config json:\n" + json);
+        ArgsModel argsModel = new ObjectMapper().readValue(json, ArgsModel.class);
+
+        // 设置要消费的Kafka主题
+        String kafkaTopic = argsModel.getSrcKafkaTopic();
+
+        String targetTableName = argsModel.getTargetTableName();
+        String fullTableName;
+        if (targetTableName == null) {
+            fullTableName =
+                    "iceberg."
+                            + argsModel.getTargetDatabase()
+                            + ".syc_"
+                            + kafkaTopic.replaceAll("\\.", "_");
+        } else {
+            fullTableName = "iceberg." + argsModel.getTargetDatabase() + "." + targetTableName;
+        }
+
+        // 检查iceberg表是否存在，如果存在使用insert overwrite 语句，如果不存在，使用create table 语句
+        sparkSession.sql("use " + argsModel.getTargetDatabase() + ";");
+        List<Row> tableNameRows = sparkSession.sql("show tables;").collectAsList();
+        boolean exist = false;
+        for (Row tableNameRow : tableNameRows) {
+            if (tableNameRow.getString(1).equals(targetTableName)) {
+                exist = true;
+                break;
+            }
+        }
+
+        System.out.println();
+        // 删除可能存在的tags
+        Map<String, Integer> tags = argsModel.getTags();
+        if (exist) {
+            for (String tagName : tags.keySet()) {
+                String deleteTagsSql =
+                        "ALTER TABLE " + fullTableName + " DROP TAG IF EXISTS " + tagName + " \n";
+                sparkSession.sql(deleteTagsSql);
+                System.out.println("drop Tag: " + tagName);
+            }
+        }
+
+        System.out.println();
+        // 设置 Kafka 连接参数
+        String kafkaBootstrapServers = argsModel.getKafkaBootstrapServers();
+
+        // 从 Kafka 读取数据，消费从最早开始到当前时间的前一个小时的数据
+        // 设置Kafka消费者参数
+        Map<String, String> kafkaParams = new HashMap<>();
+        kafkaParams.put("kafka.bootstrap.servers", kafkaBootstrapServers);
+        kafkaParams.put("kafka.group.id", "test");
+        kafkaParams.put("kafka.max.poll.records", "500000");
+
+        kafkaParams.put("kafka.fetch.max.bytes", "134217728"); // 128MB
+        kafkaParams.put("kafka.fetch.max.wait.ms", "5000"); // 5s
+        kafkaParams.put("kafka.max.partition.fetch.bytes", "134217728"); // 128MB
+        kafkaParams.put("enable.auto.commit", "true");
+        //        kafkaParams.put("request.timeout.ms", "180000"); // 180s
+        //        kafkaParams.put("session.timeout.ms", "360000"); // 360s
+        //        kafkaParams.put("heartbeat.interval.ms", "180000"); // 180s
+        //        kafkaParams.put("kafka.auto.offset.reset", "earliest");
+
+        long startTime = System.currentTimeMillis();
+
+        // 假设schemaRegistryUrl是你的Schema Registry的URL
+        //        String keySubject = kafkaTopic + "-key";
+        String valueSubject = kafkaTopic + "-value";
+
+        // 通常这里需要你使用HTTP客户端或者Schema Registry客户端去获取schema
+        String schemaRegistryUrl = argsModel.getKafkaSchemaRegistryUrl();
+        CachedSchemaRegistryClient schemaRegistryClient =
+                new CachedSchemaRegistryClient(schemaRegistryUrl, 10);
+        //        String keySchema = fetchSchemaFromRegistry( keySubject,schemaRegistryClient);
+        String valueSchema = fetchSchemaFromRegistry(valueSubject, schemaRegistryClient);
+
+        String beijingTime = argsModel.getKafkaMessageEndTimestamp();
+        System.out.println("入参:end kafka time:" + beijingTime);
+        long endTimestamp = convertBeijingTimeToTimestamp(beijingTime);
+        System.out.println("end kafka time:" + new Date(endTimestamp));
+
+        System.out.println();
+        // 创建Kafka数据源
+        Dataset<Row> kafkaDataset =
+                sparkSession
+                        .read()
+                        .format("kafka")
+                        .options(kafkaParams)
+                        .option("subscribe", kafkaTopic)
+                        .option("maxOffsetsPerTrigger", 200000)
+                        .option("failOnDataLoss", true)
+                        //                        .option("startingTimestamp", startTimestamp)
+                        .option("endingTimestamp", endTimestamp)
+                        .load();
+
+        // 定义窗口规范，partitionBy 按 id 和 category 分组，orderBy 按 timestamp 降序
+        WindowSpec windowSpec = Window.partitionBy("key").orderBy(col("offset").desc());
+        // 使用 row_number() 窗口函数为每个分组的数据行分配一个序号
+        Dataset<Row> withRowNumber =
+                kafkaDataset.withColumn("row_number", row_number().over(windowSpec));
+        // 通过序号过滤每个分组内的最后一条记录（在这里，序号最大的记录）
+        Dataset<Row> lastRecords =
+                withRowNumber
+                        .filter(col("row_number").equalTo(1))
+                        .drop("row_number")
+                        .filter(col("value").isNotNull());
+
+        Map<String, Object> converterConfig =
+                new HashMap<String, Object>() {
+                    {
+                        put("schemas.enable", true);
+                        put("value.converter", "io.confluent.connect.avro.AvroConverter");
+                        put("schema.registry.url", schemaRegistryUrl);
+                        put("missing.cache.size", 1000);
+                        put("missing.id.cache.ttl.sec", 3600L);
+                        put("missing.schema.cache.ttl.sec", 3600L);
+                    }
+                };
+
+        Dataset<Row> decoderDataset =
+                lastRecords.map(
+                        new DecoderAvroFunction(kafkaTopic, converterConfig, valueSchema),
+                        EncoderUtil.buildRowEncoder(valueSchema));
+        //        decoderDataset.printSchema();
+        //                decoderDataset.show();
+
+        Map<String, Object> targetTableFields = argsModel.getTargetTableFields();
+        if(targetTableFields!=null) {
+            for (String fieldName : targetTableFields.keySet()) {
+                decoderDataset =
+                        decoderDataset.withColumn(fieldName, lit(targetTableFields.get(fieldName)));
+            }
+        }
+        decoderDataset.createOrReplaceTempView("temp_view");
+
+        String sqlText;
+        if (exist) {
+            sqlText = "INSERT OVERWRITE " + fullTableName + " select * from temp_view;";
+        } else {
+            sqlText =
+                    "CREATE TABLE "
+                            + fullTableName
+                            + " USING iceberg "
+                            + "TBLPROPERTIES ('format-version'='2','write.format.default'='orc','write.delete.mode'='merge-on-read','write.update.mode'='merge-on-read','write.merge.mode'='merge-on-read')"
+                            + " AS select * from temp_view;";
+        }
+        sparkSession.sql(sqlText);
+        System.out.println("write iceberg sql:\n" + sqlText);
+
+        //        sparkSession.sql("select * from " + fullTableName + " limit 20").show(20);
+        //        sparkSession.sql("select count(*) from " + fullTableName).show();
+        //        sparkSession.sql("select count(*) from iceberg.jfu_ods.wk_wk_account").show();
+
+        System.out.println();
+        // 创建tags
+        for (String tagName : tags.keySet()) {
+            String createTagsSql =
+                    "ALTER TABLE "
+                            + fullTableName
+                            + " CREATE TAG "
+                            + tagName
+                            + " RETAIN "
+                            + tags.get(tagName)
+                            + " days \n";
+            sparkSession.sql(createTagsSql);
+            System.out.println("create Tag: " + tagName);
+        }
+
+        // 停止SparkSession
+        sparkSession.stop();
+
+        log.info("");
+        log.info("");
+        log.info("");
+        log.info("run time:{}ms", (System.currentTimeMillis() - startTime));
+        log.info("");
+        log.info("");
+        log.info("");
+    }
+
+    private static String fetchSchemaFromRegistry(
+            String keySubject, SchemaRegistryClient schemaRegistryClient)
+            throws IOException, RestClientException {
+        SchemaMetadata latestSchemaMetadata =
+                schemaRegistryClient.getLatestSchemaMetadata(keySubject);
+        return latestSchemaMetadata.getSchema();
+    }
+
+    /**
+     * 将北京时间转换为时间戳
+     *
+     * @param datetime 北京时间的字符串，格式应为 yyyy-MM-dd'T'HH:mm:ss.SSS
+     * @return 时间戳
+     */
+    public static long convertBeijingTimeToTimestamp(String datetime) {
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS");
+        dateFormat.setTimeZone(TimeZone.getTimeZone("GMT+8")); // 北京时间为GMT+8
+        try {
+            Date date = dateFormat.parse(datetime);
+            return date.getTime();
+        } catch (Exception e) {
+            e.printStackTrace();
+            return -1; // 解析错误时返回-1
+        }
+    }
+}

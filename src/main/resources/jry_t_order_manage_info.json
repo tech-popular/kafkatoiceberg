@@ -1,0 +1,11 @@
+{  
+    "kafka.bootstrap.servers": "data31.bigdata.9f.cn:9092,data32.bigdata.9f.cn:9092, data33.bigdata.9f.cn:9092,data34.bigdata.9f.cn:9092,data35.bigdata.9f.cn:9092",
+    "kafka.schema.registry.urls": "http://data31.bigdata.9f.cn:8081,http://data32.bigdata.9f.cn:8081,http://data33.bigdata.9f.cn:8081,http://data34.bigdata.9f.cn:8081,http://data35.bigdata.9f.cn:8081",
+    "kafka.topic": "db12007.fincloud_loan_order.t_order_manage_info",
+    "kafka.time.end": "2024-04-07T00:30:00.000",
+    "kafka.time.interval.hours": 48,
+    "target.database": "ods",
+    "target.table.name": "jry_t_order_manage_info",
+    "target.table.fields": {"p_day_id":"2024-04-06"},
+    "target.table.tags": {"tag_20240406":14,"retain_20240406_1095d":1095}
+}
