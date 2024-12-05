@@ -189,7 +189,7 @@ public class IncrementMain {
         List<Field> keyFields = keyKafkaConnectSchema.fields();
         List<String> keyFieldNames = new ArrayList<>();
         for (Field keyField : keyFields) {
-            keyFieldNames.add(keyField.name());
+            keyFieldNames.add(keyField.name().toLowerCase());
         }
         StructField[] fields = upsertDecoderDataset.schema().fields();
         List<String> fieldNames = new ArrayList<>();
