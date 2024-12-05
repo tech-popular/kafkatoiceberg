@@ -1,6 +1,7 @@
 package org.datacenter.init;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.base.Joiner;
 import io.confluent.kafka.schemaregistry.client.CachedSchemaRegistryClient;
 import io.confluent.kafka.schemaregistry.client.SchemaMetadata;
 import io.confluent.kafka.schemaregistry.client.SchemaRegistryClient;
@@ -10,6 +11,7 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.expressions.Window;
 import org.apache.spark.sql.expressions.WindowSpec;
+import org.apache.spark.sql.types.StructField;
 import org.datacenter.ArgsModel;
 import org.datacenter.EncoderUtil;
 import org.datacenter.function.DecoderAvroFunction;
@@ -139,6 +141,18 @@ public class InitMain {
         long endTimestamp = convertBeijingTimeToTimestamp(beijingTime);
         System.out.println("end kafka time:" + new Date(endTimestamp));
 
+        // endTimestamp = startTimestamp + 24小时
+        int timeInterval = argsModel.getTimeInterval();
+        System.out.println("timeInterval.hours: " + timeInterval);
+        Map<String, String> timeParams = new HashMap<>();
+        timeParams.put("endingTimestamp", String.valueOf(endTimestamp));
+        if(!Objects.equals(-1, timeInterval)){
+            long startTimestamp = endTimestamp - (1000L * 60 * 60 * timeInterval);
+            timeParams.put("startingTimestamp", String.valueOf(startTimestamp));
+            timeParams.put("startingOffsetsByTimestampStrategy", "latest");
+            System.out.println("start kafka time:" + new Date(startTimestamp));
+        }
+
         System.out.println();
         // 创建Kafka数据源
         Dataset<Row> kafkaDataset =
@@ -149,8 +163,7 @@ public class InitMain {
                         .option("subscribe", kafkaTopic)
                         .option("maxOffsetsPerTrigger", 200000)
                         .option("failOnDataLoss", true)
-                        //                        .option("startingTimestamp", startTimestamp)
-                        .option("endingTimestamp", endTimestamp)
+                        .options(timeParams)
                         .load();
 
         // 定义窗口规范，partitionBy 按 id 和 category 分组，orderBy 按 timestamp 降序
@@ -191,11 +204,19 @@ public class InitMain {
                         decoderDataset.withColumn(fieldName, lit(targetTableFields.get(fieldName)));
             }
         }
+
+        StructField[] fields = decoderDataset.schema().fields();
+        List<String> fieldNames = new ArrayList<>();
+        for (StructField field : fields) {
+            fieldNames.add(field.name());
+        }
+        String tableFieldNames = Joiner.on(",").join(fieldNames);
+        System.out.println("tableFieldNames:" + tableFieldNames);
         decoderDataset.createOrReplaceTempView("temp_view");
 
         String sqlText;
         if (exist) {
-            sqlText = "INSERT OVERWRITE " + fullTableName + " select * from temp_view;";
+            sqlText = "INSERT OVERWRITE " + fullTableName + "(" + tableFieldNames + ") select " + tableFieldNames + " from temp_view;";
         } else {
             sqlText =
                     "CREATE TABLE "
