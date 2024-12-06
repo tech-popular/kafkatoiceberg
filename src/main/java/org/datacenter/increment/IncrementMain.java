@@ -4,6 +4,7 @@ import static org.apache.spark.sql.functions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.google.common.base.Joiner;
 import io.confluent.kafka.schemaregistry.client.CachedSchemaRegistryClient;
 import io.confluent.kafka.schemaregistry.client.SchemaMetadata;
 import io.confluent.kafka.schemaregistry.client.SchemaRegistryClient;
@@ -301,25 +302,24 @@ public class IncrementMain {
         StringBuilder insert_pre = new StringBuilder("INSERT (");
         StringBuilder insert_after = new StringBuilder();
 
+        List<String> upsertList = new ArrayList<>();
+        List<String> insertPreList = new ArrayList<>();
+        List<String> insertAfterList = new ArrayList<>();
+
         int size = fieldNames.size();
         for (int i = 0; i < size; i++) {
             String fieldName = fieldNames.get(i);
             if (!keyNames.contains(fieldName)) {
-                upsert.append("full_table.")
-                        .append(fieldName)
-                        .append("=temp_view.")
-                        .append(fieldName);
+                upsertList.add("full_table." + fieldName + "=temp_view." + fieldName);
             }
-            insert_pre.append(fieldName);
-            insert_after.append("temp_view.").append(fieldName);
-            if (i < (size - 1)) {
-                if (!keyNames.contains(fieldName)) {
-                    upsert.append(",");
-                }
-                insert_pre.append(",");
-                insert_after.append(",");
-            }
+            insertPreList.add(fieldName);
+            insertAfterList.add("temp_view." + fieldName);
         }
+
+        upsert.append(Joiner.on(",").join(upsertList));
+        insert_pre.append(Joiner.on(",").join(insertPreList));
+        insert_after.append(Joiner.on(",").join(insertAfterList));
+
         size = keyNames.size();
         StringBuilder keys = new StringBuilder("ON ");
         for (int i = 0; i < keyNames.size(); i++) {
