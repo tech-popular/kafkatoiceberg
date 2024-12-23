@@ -12,6 +12,7 @@ import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.expressions.Window;
 import org.apache.spark.sql.expressions.WindowSpec;
 import org.apache.spark.sql.types.StructField;
+import org.datacenter.AlterIcebergTableUtil;
 import org.datacenter.ArgsModel;
 import org.datacenter.EncoderUtil;
 import org.datacenter.function.DecoderAvroFunction;
@@ -213,6 +214,11 @@ public class InitMain {
         String tableFieldNames = Joiner.on(",").join(fieldNames);
         System.out.println("tableFieldNames:" + tableFieldNames);
         decoderDataset.createOrReplaceTempView("temp_view");
+
+        // 检查是否需要对iceberg表进行alter
+        AlterIcebergTableUtil.checkAndAlterIcebergTable(
+                sparkSession, fullTableName, "temp_view");
+
 
         String sqlText;
         if (exist) {
