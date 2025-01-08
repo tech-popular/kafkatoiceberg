@@ -215,13 +215,12 @@ public class InitMain {
         System.out.println("tableFieldNames:" + tableFieldNames);
         decoderDataset.createOrReplaceTempView("temp_view");
 
-        // 检查是否需要对iceberg表进行alter
-        AlterIcebergTableUtil.checkAndAlterIcebergTable(
-                sparkSession, fullTableName, "temp_view");
-
-
         String sqlText;
         if (exist) {
+            // 检查是否需要对iceberg表进行alter
+            AlterIcebergTableUtil.checkAndAlterIcebergTable(
+                    sparkSession, fullTableName, "temp_view");
+
             sqlText = "INSERT OVERWRITE " + fullTableName + "(" + tableFieldNames + ") select " + tableFieldNames + " from temp_view;";
         } else {
             sqlText =
